@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net6.0</TargetFrameworks>
+    <RootNamespace>TinkStreamingAead</RootNamespace>
+    <AssemblyName>TinkStreamingAead</AssemblyName>
+    <LangVersion>10</LangVersion>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- Package metadata -->
+    <Description>
+      Open-source .NET port of Google Tink's AES-256-GCM-HKDF Streaming AEAD (1 MB segments).
+      Fully interoperable with Google Tink (Java, C++, Go, Python) wire format.
+      Encrypt/decrypt multi-gigabyte streams and files without loading them into memory.
+      
+      Features:
+      - Tink wire-format compatible (AES256-GCM-HKDF-1MB)
+      - Streaming — encrypt/decrypt multi-GB files without buffering
+      - Three API styles: static convenience, lazy streams, simplified TinkCrypto facade
+      - Associated Data (AAD) authentication
+      - Multi-target: netstandard2.0 (.NET Framework 4.8+) and net6.0+
+      - Zero native dependencies on modern .NET; Portable.BouncyCastle fallback on netstandard2.0
+      - IAsyncDisposable support on .NET 6+
+      - HKDF-SHA256 key derivation, constant-time key zeroing, hardened against key leakage
+    </Description>
+    <PackageId>TinkStreamingAead</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>TinkStreamingAead Contributors</Authors>
+    <Copyright>Copyright © TinkStreamingAead Contributors</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/example/TinkStreamingAead</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/example/TinkStreamingAead</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>tink;streaming;aead;aes-gcm;hkdf;encryption;decryption;cryptography;google-tink;aes256-gcm;security;dotnet;.net-standard;gcm</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>
+      1.0.0:
+      - Initial release with full Tink AES256-GCM-HKDF-1MB streaming AEAD interoperability.
+      - Sync, async, and lazy-streaming APIs.
+      - TinkCrypto convenience facade with one-liner file encryption.
+      - Tink JSON keyset extraction.
+      - IAsyncDisposable support on .NET 6+.
+      - Hardened: constant-time key zeroing, CryptographicException for ciphertext errors, uint segment counter.
+      - Verified against Google Tink (Python) ciphertexts and RFC 5869 test vectors.
+    </PackageReleaseNotes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>TinkStreamingAead.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Memory" Version="4.5.5" />
+    <PackageReference Include="Portable.BouncyCastle" Version="1.9.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
+    <PackageReference Include="Portable.BouncyCastle" Version="1.9.0" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,16 @@
+{
+  "master_key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "fixed_salt": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+  "fixed_nonce_prefix": "c0c1c2c3c4c5c6",
+  "derived_key": "7418e2044cb7faac13728894ed735008ed6dc4bc276c88d754a231279f635590",
+  "prk": "417e7502c38837c356dc6d3f1c84cfac0efea0e929628cb89ce52f74716620ad",
+  "plaintext": "48656c6c6f2c20576f726c642066726f6d202e4e45542054696e6b21",
+  "plaintext_str": "Hello, World from .NET Tink!",
+  "aad": "74696e6b2d696e7465726f702d74657374",
+  "aad_str": "tink-interop-test",
+  "header": "28a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6",
+  "nonce_seg0": "c0c1c2c3c4c5c60000000001",
+  "ciphertext_segment": "0f84178966e010602c8d30e265a75fbf9ddcacc0eaf10328786dd21a6f781600ff7c2b81bbd21ab243c78b51",
+  "full_ciphertext": "28a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c60f84178966e010602c8d30e265a75fbf9ddcacc0eaf10328786dd21a6f781600ff7c2b81bbd21ab243c78b51",
+  "full_ciphertext_len": 84
+}

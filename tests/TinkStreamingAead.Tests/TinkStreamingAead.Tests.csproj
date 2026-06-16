@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net48</TargetFrameworks>
+    <RootNamespace>TinkStreamingAead.Tests</RootNamespace>
+    <AssemblyName>TinkStreamingAead.Tests</AssemblyName>
+    <LangVersion>10</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0" />
+    <PackageReference Include="xunit" Version="2.9.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="coverlet.collector" Version="6.0.2">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TinkStreamingAead\TinkStreamingAead.csproj" />
+  </ItemGroup>
+
+  <!-- Copy test data for interop tests -->
+  <ItemGroup>
+    <Content Include="TestData\tink_ct_empty.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="TestData\tink_ct_hello_world.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="TestData\tink_ct_with_aad.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="TestData\tink_ct_small_binary.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="TestData\tink_ct_one_kb.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="TestData\tink_ct_exactly_seg0.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="TestData\tink_ct_seg0_plus_one.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="TestData\golden_vector.bin" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="TestData\golden_vector.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
