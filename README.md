@@ -2,8 +2,9 @@
 
 **Open-source .NET port of Google Tink's AES256-GCM-HKDF Streaming AEAD.**
 
-[![NuGet](https://img.shields.io/badge/nuget-v1.0.0-blue)](https://www.nuget.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![CI](https://github.com/salehalakhras/TinkStreamingAead/actions/workflows/ci.yml/badge.svg)](https://github.com/salehalakhras/TinkStreamingAead/actions/workflows/ci.yml)
+[![NuGet](https://img.shields.io/badge/nuget-v1.0.1-blue)](https://www.nuget.org/packages/TinkStreamingAead/1.0.1)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE.md)
 [![Target](https://img.shields.io/badge/target-.NET%20Standard%202.0%20|%20.NET%206-blue)]()
 
 Fully interoperable with Google Tink (Java, C++, Go, Python) — encrypt in .NET, decrypt in any Tink language, and vice versa.
@@ -238,7 +239,7 @@ dotnet test --filter "FullyQualifiedName~TinkInteropTests"
 
 ```bash
 # Clone the repository
-git clone https://github.com/example/TinkStreamingAead.git
+git clone https://github.com/salehalakhras/TinkStreamingAead.git
 cd TinkStreamingAead
 
 # Build
@@ -257,7 +258,7 @@ dotnet pack src/TinkStreamingAead/TinkStreamingAead.csproj -c Release
 
 MIT License
 
-Copyright (c) 2024 TinkStreamingAead Contributors
+Copyright (c) 2026 Saleh Alakhras
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

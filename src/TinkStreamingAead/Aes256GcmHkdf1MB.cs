@@ -216,8 +216,9 @@ public static class Aes256GcmHkdf1MB
                 await dst.WriteAsync(tag, 0, TagSize, ct).ConfigureAwait(false);
                 total += read;
                 progress?.Report(total);
-                seg++;
                 if (last) break;
+                EnsureCanAdvanceSegment(seg);
+                seg++;
             }
         }
         finally
@@ -258,7 +259,18 @@ public static class Aes256GcmHkdf1MB
                     if (n == 0) break;
                     read += n;
                 }
-                if (read == 0) break;
+                if (read == 0)
+                {
+                    // A well-formed Tink ciphertext always contains at least one segment —
+                    // even an empty plaintext is encoded as the 40-byte header plus a final
+                    // segment holding just the 16-byte tag. Reaching here with no segment
+                    // bytes means every segment was stripped (header-only ciphertext) or the
+                    // stream was truncated at a non-final segment boundary. Either way the
+                    // data was never authenticated, so fail instead of returning empty/partial
+                    // plaintext as if decryption succeeded.
+                    throw new CryptographicException(
+                        "Truncated ciphertext: expected at least one segment after the header.");
+                }
 
                 bool last;
                 if (read < expect)
@@ -338,7 +350,19 @@ public static class Aes256GcmHkdf1MB
         gcm.Init(encrypt, par);
         byte[] buf = new byte[gcm.GetOutputSize(inputLen)];
         int len = gcm.ProcessBytes(input, 0, inputLen, buf, 0);
-        gcm.DoFinal(buf, len);
+        try
+        {
+            gcm.DoFinal(buf, len);
+        }
+        catch (Org.BouncyCastle.Crypto.InvalidCipherTextException ex)
+        {
+            // Normalize to the exception type thrown by the .NET 6+ AesGcm path so
+            // the documented contract (CryptographicException on tag mismatch) holds
+            // on every target framework. Only decryption verifies the tag.
+            throw new CryptographicException(
+                "Authentication tag mismatch: the ciphertext is corrupt or truncated, " +
+                "or the key/associated data is incorrect.", ex);
+        }
         if (encrypt)
         {
             Buffer.BlockCopy(buf, 0, output, 0, inputLen);
@@ -436,6 +460,22 @@ public static class Aes256GcmHkdf1MB
         if (key.Length != KeySize) throw new ArgumentException($"Key must be {KeySize} bytes.", nameof(key));
     }
 
+    /// <summary>
+    /// Guards against AES-GCM nonce reuse via segment-counter overflow. The Tink
+    /// streaming format uses a 32-bit big-endian segment counter, so a stream may
+    /// contain at most 2^32 segments. Advancing past <see cref="uint.MaxValue"/>
+    /// would wrap the counter to 0 and reuse a nonce with the same derived key —
+    /// catastrophic for AES-GCM — so encryption fails fast instead. Called only
+    /// before advancing to a further (non-final) segment.
+    /// </summary>
+    internal static void EnsureCanAdvanceSegment(uint currentSegment)
+    {
+        if (currentSegment == uint.MaxValue)
+            throw new InvalidOperationException(
+                "Input too large: the AES-256-GCM-HKDF streaming format supports at most " +
+                "2^32 segments (~4 PiB per stream). Split the input across multiple streams/keys.");
+    }
+
     private static void Validate(byte[] key, Stream a, Stream b)
     {
         ValidateKey(key);
@@ -509,17 +549,24 @@ public static class Aes256GcmHkdf1MB
         {
             if (count == 0) return;
             EnsureHeader();
-            int max = _seg == 0 ? Seg0Plaintext : PlaintextSegment;
             while (count > 0)
             {
+                int max = _seg == 0 ? Seg0Plaintext : PlaintextSegment;
+                if (_pos == max)
+                {
+                    // The segment buffer is full and more data is arriving, so this
+                    // segment cannot be the last one — flush it as a non-last segment.
+                    // A full buffer is only flushed as the LAST segment at Dispose,
+                    // so exact-multiple plaintexts produce Tink's canonical
+                    // full-final-segment form (no extra empty trailing segment).
+                    FlushSegment(false);
+                    EnsureCanAdvanceSegment(_seg);
+                    _pos = 0; _seg++;
+                    max = _seg == 0 ? Seg0Plaintext : PlaintextSegment;
+                }
                 int n = Math.Min(max - _pos, count);
                 Buffer.BlockCopy(buffer, offset, _buf, _pos, n);
                 _pos += n; offset += n; count -= n;
-                if (_pos == max)
-                {
-                    FlushSegment(false);
-                    _pos = 0; _seg++; max = PlaintextSegment;
-                }
             }
         }
 
@@ -561,29 +608,24 @@ public static class Aes256GcmHkdf1MB
 
         private void FinalizeSegment()
         {
-            if (_hdr && _pos > 0)
+            if (!_hdr)
             {
-                // Write remaining buffered data as the last segment
-                FlushSegment(true);
-                _pos = 0; _seg++;
-            }
-            else if (!_hdr && _pos == 0)
-            {
-                // Write header and empty last segment (tag only).
-                // Per Tink spec, empty plaintext produces header + empty segment tag = 56 bytes.
+                // Nothing was ever written. Per the Tink spec, empty plaintext
+                // produces header + empty last segment (40 + 16 = 56 bytes).
                 EnsureHeader();
                 FlushSegment(true);
                 _seg++;
+                return;
             }
-            else if (_hdr && _pos == 0 && _seg > 0)
-            {
-                // All segments were exactly full — the last flushed segment was
-                // incorrectly written with last=false. Per the Tink spec, append
-                // an empty final segment (0 plaintext + 16-byte tag) with last=true
-                // so the decryptor knows where the stream ends.
-                FlushSegment(true);
-                _seg++;
-            }
+
+            // At least one Write occurred. With delayed flushing the buffer always
+            // holds the trailing bytes of the stream (1..max for non-empty input),
+            // so emit it as the final segment with the last-segment flag set. This
+            // yields a full final segment for exact-multiple plaintexts — matching
+            // the blocking API, GetCiphertextLength, and Tink — instead of an
+            // extra empty trailing segment.
+            FlushSegment(true);
+            _pos = 0; _seg++;
         }
 
         protected override void Dispose(bool disposing)
@@ -636,6 +678,8 @@ public static class Aes256GcmHkdf1MB
         private uint _seg;
         private bool _hdr, _eof;
         private bool _disposed;
+        private byte _carry;     // one look-ahead byte of the next segment
+        private bool _hasCarry;
 
         public DecryptLazyStream(byte[] key, Stream inner, byte[]? aad)
         { _key = key; _inner = inner; _aad = aad; _outBuf = null!; }
@@ -670,18 +714,47 @@ public static class Aes256GcmHkdf1MB
         private bool ReadNextSegment()
         {
             int expect = _seg == 0 ? (Seg0Plaintext + TagSize) : CiphertextSegment;
-            byte[] c = ArrayPool<byte>.Shared.Rent(expect);
+            byte[] c = ArrayPool<byte>.Shared.Rent(expect + 1); // +1 to hold the look-ahead byte
             try
             {
                 int off = 0;
+                if (_hasCarry) { c[0] = _carry; off = 1; _hasCarry = false; }
                 while (off < expect)
                 {
                     int n = _inner.Read(c, off, expect - off);
                     if (n == 0) break;
                     off += n;
                 }
-                if (off == 0) { _eof = true; return false; }
-                bool last = off < expect;
+                if (off == 0)
+                {
+                    // No segment bytes after the header. A valid Tink ciphertext always has
+                    // at least one (authenticated) segment — empty plaintext is header + a
+                    // 16-byte tag-only final segment — so a header-only stream is forged or
+                    // truncated and must fail rather than report a successful empty read.
+                    // (For seg > 0 the one-byte look-ahead guarantees a carry byte is already
+                    // buffered, so off is never 0 there; this only triggers on a header-only
+                    // ciphertext.)
+                    throw new CryptographicException(
+                        "Truncated ciphertext: expected at least one segment after the header.");
+                }
+
+                // A full-sized segment is the last one only if no more ciphertext
+                // follows. We must look ahead by one byte to distinguish a full
+                // FINAL segment (Tink's canonical encoding for exact-multiple
+                // plaintexts) from a full non-final segment — otherwise the
+                // last-segment flag in the nonce is wrong and the GCM tag fails.
+                bool last;
+                if (off < expect)
+                {
+                    last = true;
+                }
+                else
+                {
+                    int peek = _inner.Read(c, off, 1);
+                    if (peek == 0) { last = true; }
+                    else { last = false; _carry = c[off]; _hasCarry = true; }
+                }
+
                 if (off < TagSize) throw new CryptographicException("Truncated ciphertext segment.");
 
                 int plen = off - TagSize;

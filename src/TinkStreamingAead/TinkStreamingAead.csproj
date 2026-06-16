@@ -27,24 +27,21 @@
       - HKDF-SHA256 key derivation, constant-time key zeroing, hardened against key leakage
     </Description>
     <PackageId>TinkStreamingAead</PackageId>
-    <Version>1.0.0</Version>
-    <Authors>TinkStreamingAead Contributors</Authors>
-    <Copyright>Copyright © TinkStreamingAead Contributors</Copyright>
+    <Version>1.0.1</Version>
+    <Authors>Saleh Alakhras</Authors>
+    <Copyright>Copyright © 2026 Saleh Alakhras</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/example/TinkStreamingAead</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/example/TinkStreamingAead</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/salehalakhras/TinkStreamingAead</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/salehalakhras/TinkStreamingAead</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>tink;streaming;aead;aes-gcm;hkdf;encryption;decryption;cryptography;google-tink;aes256-gcm;security;dotnet;.net-standard;gcm</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageReleaseNotes>
-      1.0.0:
-      - Initial release with full Tink AES256-GCM-HKDF-1MB streaming AEAD interoperability.
-      - Sync, async, and lazy-streaming APIs.
-      - TinkCrypto convenience facade with one-liner file encryption.
-      - Tink JSON keyset extraction.
-      - IAsyncDisposable support on .NET 6+.
-      - Hardened: constant-time key zeroing, CryptographicException for ciphertext errors, uint segment counter.
-      - Verified against Google Tink (Python) ciphertexts and RFC 5869 test vectors.
+      1.0.1:
+      - Hardened: constant-time key zeroing, CryptographicException on tag mismatch across all
+        targets, canonical full-final-segment encoding for exact-multiple inputs (lazy streams),
+        and a 2^32-segment nonce-overflow guard.
+      - Verified against Google Tink (Python) ciphertexts and RFC 5869 vectors on net8.0 and net48.
     </PackageReleaseNotes>
   </PropertyGroup>
 
@@ -58,12 +55,14 @@
     </AssemblyAttribute>
   </ItemGroup>
 
+  <!--
+    BouncyCastle is only needed on netstandard2.0 (.NET Framework / .NET Core 3.1),
+    where System.Security.Cryptography.AesGcm is unavailable. On net6.0+ the native
+    AesGcm is used and BouncyCastle must NOT be referenced (see the #if !NET6_0_OR_GREATER
+    guards in Aes256GcmHkdf1MB.cs) — keeping the modern target dependency-free.
+  -->
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
     <PackageReference Include="System.Memory" Version="4.5.5" />
-    <PackageReference Include="Portable.BouncyCastle" Version="1.9.0" />
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(TargetFramework)' == 'net6.0'">
     <PackageReference Include="Portable.BouncyCastle" Version="1.9.0" />
   </ItemGroup>
 

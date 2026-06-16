@@ -1,4 +1,7 @@
 using System.Security.Cryptography;
+#if NET6_0_OR_GREATER
+using System.IO.Pipelines;
+#endif
 using Xunit;
 using Xunit.Abstractions;
 
@@ -12,16 +15,44 @@ namespace TinkStreamingAead.Tests;
 /// </summary>
 public class LargeFileRoundTripTests : IDisposable
 {
+    private const string TempDirPrefix = "tink_large_tests_";
+
+    /// <summary>
+    /// The multi-gigabyte cases (~1 GB and ~4 GB) write several gigabytes of
+    /// transient temp files and are skipped by default. Set the environment
+    /// variable <c>TINK_RUN_HUGE_TESTS=1</c> to opt in (e.g. on a machine with
+    /// ample free disk).
+    /// </summary>
+    private static bool RunHugeTests =>
+        string.Equals(Environment.GetEnvironmentVariable("TINK_RUN_HUGE_TESTS"), "1", StringComparison.Ordinal);
+
     private readonly ITestOutputHelper _output;
     private readonly byte[] _key;
     private readonly TinkCrypto _crypto;
     private readonly string _tempDir;
 
+    /// <summary>
+    /// One-time best-effort cleanup of temp directories left behind by previous
+    /// (possibly crashed or interrupted) runs, so leaked large files do not
+    /// accumulate on disk across runs.
+    /// </summary>
+    static LargeFileRoundTripTests()
+    {
+        try
+        {
+            foreach (string dir in Directory.EnumerateDirectories(Path.GetTempPath(), TempDirPrefix + "*"))
+            {
+                try { Directory.Delete(dir, recursive: true); } catch { /* in use / best effort */ }
+            }
+        }
+        catch { /* best effort */ }
+    }
+
     public LargeFileRoundTripTests(ITestOutputHelper output)
     {
         _output = output;
         _key = TestHelpers.CreateTestKey(0x4F1E);
-        _tempDir = Path.Combine(Path.GetTempPath(), $"tink_large_tests_{Guid.NewGuid():N}");
+        _tempDir = Path.Combine(Path.GetTempPath(), $"{TempDirPrefix}{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempDir);
 
         _crypto = new TinkCrypto(_key);
@@ -29,6 +60,8 @@ public class LargeFileRoundTripTests : IDisposable
 
     public void Dispose()
     {
+        // Remove the whole per-instance temp directory (covers any files a test
+        // failed to delete in its own finally block).
         try { Directory.Delete(_tempDir, true); } catch { /* best effort */ }
         _crypto.Dispose();
     }
@@ -37,23 +70,37 @@ public class LargeFileRoundTripTests : IDisposable
     //  Key sizes to test (powers of ten + boundary cases)
     // ═══════════════════════════════════════════════════════════════════════
 
-    public static readonly TheoryData<long, string> TestSizes = new()
+    public static TheoryData<long, string> TestSizes
     {
-        { 1,                         "1 byte" },
-        { 10,                        "10 bytes" },
-        { 100,                       "100 bytes" },
-        { 1024,                      "1 KiB" },
-        { 10_000,                    "10 KB" },
-        { 100_000,                   "100 KB" },
-        { 1_000_000,                 "1 MB" },
-        { 1_048_520,                 "exact seg0 max" },
-        { 1_048_521,                 "seg0 + 1 byte" },
-        { 2_097_080,                 "seg0 + seg1" },
-        { 10_000_000,                "~10 MB" },
-        { 100_000_000,               "~100 MB" },
-        { 1_000_000_000L,            "~1 GB" },
-        { 4_000_000_000L,            "~4 GB" },
-    };
+        get
+        {
+            var data = new TheoryData<long, string>
+            {
+                { 1,                         "1 byte" },
+                { 10,                        "10 bytes" },
+                { 100,                       "100 bytes" },
+                { 1024,                      "1 KiB" },
+                { 10_000,                    "10 KB" },
+                { 100_000,                   "100 KB" },
+                { 1_000_000,                 "1 MB" },
+                { 1_048_520,                 "exact seg0 max" },
+                { 1_048_521,                 "seg0 + 1 byte" },
+                { 2_097_080,                 "seg0 + seg1" },
+                { 10_000_000,                "~10 MB" },
+                { 100_000_000,               "~100 MB" },
+            };
+
+            // The multi-gigabyte cases are disk-heavy (each writes plaintext +
+            // ciphertext + decrypted copies). Only include them when opted in.
+            if (RunHugeTests)
+            {
+                data.Add(1_000_000_000L, "~1 GB");
+                data.Add(4_000_000_000L, "~4 GB");
+            }
+
+            return data;
+        }
+    }
 
     // ═══════════════════════════════════════════════════════════════════════
     //  Round-trip via Aes256GcmHkdf1MB (static API)
@@ -91,6 +138,7 @@ public class LargeFileRoundTripTests : IDisposable
             sw.Stop();
             _output.WriteLine($"  Decrypt: {sw.Elapsed.TotalSeconds:F2}s ({size / Math.Max(1, sw.Elapsed.TotalSeconds) / 1024 / 1024:N0} MB/s)");
 
+            TryDelete(cipherFile); // ciphertext consumed — free it before verifying
             VerifyFilesEqual(plainFile, decryptedFile, size);
             _output.WriteLine($"  PASS: Files match ({new FileInfo(decryptedFile).Length:N0} bytes)");
         }
@@ -229,6 +277,9 @@ public class LargeFileRoundTripTests : IDisposable
 
             VerifyFilesEqual(plainFile, decryptedFile, size);
             _output.WriteLine($"  PASS: TinkCrypto → static API interop works");
+
+            // Free round-1 intermediates before the reverse round to limit peak disk usage.
+            TryDelete(cipherFile, decryptedFile);
 
             // Now the reverse: encrypt with static API, decrypt with TinkCrypto
             string cipherFile2 = Path.Combine(_tempDir, $"interop_cipher2_{size}.enc");
@@ -606,6 +657,133 @@ public class LargeFileRoundTripTests : IDisposable
         Assert.Throws<FileNotFoundException>(() =>
             _crypto.CreateDecryptFileStream(missingFile));
     }
+
+#if NET6_0_OR_GREATER
+    // ═══════════════════════════════════════════════════════════════════════
+    //  Streaming round-trip with no disk and bounded memory (in-memory pipe)
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /// <summary>
+    /// Round-trips a very large payload (default 100 GiB) entirely in memory with
+    /// bounded RAM and zero disk. Plaintext is generated on the fly, encrypted on a
+    /// producer task, piped as ciphertext straight into the decryptor, and the
+    /// decrypted output is compared against the same seeded sequence — so neither
+    /// the plaintext nor the ciphertext is ever materialized. Memory stays at
+    /// roughly one segment (~1 MiB) per side plus the pipe's backpressure buffer.
+    /// This exercises thousands of segments, the segment-counter increment, the
+    /// non-last/last-flag transition, and GCM tag verification on every segment.
+    /// </summary>
+    /// <remarks>
+    /// Gated behind <c>TINK_RUN_HUGE_TESTS=1</c> (it pushes ~100 GiB through
+    /// AES-GCM and takes minutes). Override the size in bytes with
+    /// <c>TINK_HUGE_SIZE_BYTES</c> — set it small to smoke-test the harness.
+    /// </remarks>
+    [Fact]
+    public async Task RoundTrip_Streaming_NoDisk_Huge()
+    {
+        if (!RunHugeTests)
+            return;
+
+        long size = 100L * 1024 * 1024 * 1024; // 100 GiB
+        string? sizeOverride = Environment.GetEnvironmentVariable("TINK_HUGE_SIZE_BYTES");
+        if (!string.IsNullOrEmpty(sizeOverride) && long.TryParse(sizeOverride, out long parsed) && parsed >= 0)
+            size = parsed;
+
+        const ulong seed = 0xC0FFEE123456789UL;
+        byte[] key = TinkCrypto.GenerateKey();
+
+        _output.WriteLine($"Streaming no-disk round-trip: {size:N0} bytes ({size / 1024.0 / 1024 / 1024:F2} GiB)");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        var pipe = new Pipe();
+
+        // Producer task: generate plaintext on the fly -> encrypt -> ciphertext into the pipe.
+        Task producer = Task.Run(async () =>
+        {
+            await using Stream enc = Aes256GcmHkdf1MB.CreateEncryptStream(key, pipe.Writer.AsStream());
+            using var plaintext = new SeededDataStream(size, seed);
+            await plaintext.CopyToAsync(enc);
+            // Disposing 'enc' writes the final segment and completes the pipe writer (EOF).
+        });
+
+        // Consumer: decrypt from the pipe and compare against the same seeded sequence.
+        long verified = 0;
+        await using (Stream dec = Aes256GcmHkdf1MB.CreateDecryptStream(key, pipe.Reader.AsStream()))
+        using (var expected = new SeededDataStream(size, seed))
+        {
+            byte[] got = new byte[1 << 20];
+            byte[] exp = new byte[1 << 20];
+            int n;
+            while ((n = await dec.ReadAsync(got)) > 0)
+            {
+                int off = 0;
+                while (off < n) off += expected.Read(exp, off, n - off);
+                if (!got.AsSpan(0, n).SequenceEqual(exp.AsSpan(0, n)))
+                    Assert.Fail($"Plaintext mismatch at offset {verified}.");
+                verified += n;
+            }
+        }
+
+        await producer; // surface any encrypt-side exception
+        sw.Stop();
+
+        Assert.Equal(size, verified);
+        double gib = size / 1024.0 / 1024 / 1024;
+        _output.WriteLine($"  PASS: {verified:N0} bytes round-tripped in {sw.Elapsed.TotalSeconds:F1}s " +
+                          $"({(sw.Elapsed.TotalSeconds > 0 ? gib / sw.Elapsed.TotalSeconds : 0):F2} GiB/s)");
+    }
+
+    /// <summary>
+    /// Deterministic, length-bounded pseudo-random byte source (xorshift64*). The
+    /// produced sequence depends only on the total number of bytes read, not on how
+    /// reads are chunked, so two instances created with the same seed yield identical
+    /// streams — letting us compare decrypted output without ever storing the plaintext.
+    /// </summary>
+    private sealed class SeededDataStream : Stream
+    {
+        private long _remaining;
+        private ulong _state;
+        private readonly byte[] _block = new byte[8];
+        private int _blockPos = 8;
+
+        public SeededDataStream(long length, ulong seed)
+        {
+            _remaining = length;
+            _state = seed == 0 ? 0x9E3779B97F4A7C15UL : seed; // xorshift must not start at 0
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_remaining <= 0) return 0;
+            int n = (int)Math.Min(count, _remaining);
+            for (int i = 0; i < n; i++)
+            {
+                if (_blockPos == 8)
+                {
+                    _state ^= _state >> 12;
+                    _state ^= _state << 25;
+                    _state ^= _state >> 27;
+                    ulong v = _state * 0x2545F4914F6CDD1DUL;
+                    for (int b = 0; b < 8; b++) _block[b] = (byte)(v >> (b * 8));
+                    _blockPos = 0;
+                }
+                buffer[offset + i] = _block[_blockPos++];
+            }
+            _remaining -= n;
+            return n;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override void Flush() { }
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+#endif
 
     // ═══════════════════════════════════════════════════════════════════════
     //  Helpers

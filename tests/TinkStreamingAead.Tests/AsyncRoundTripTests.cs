@@ -116,14 +116,13 @@ public class AsyncRoundTripTests
         long totalPlain = Aes256GcmHkdf1MB.Seg0Plaintext + Aes256GcmHkdf1MB.PlaintextSegment + 5000;
         byte[] plain = TestHelpers.CreatePlaintext(totalPlain);
 
-        var reported = new System.Collections.Concurrent.ConcurrentBag<long>();
-        var progress = new Progress<long>(bytes => reported.Add(bytes));
+        var progress = new SyncProgress();
 
         using var msCipher = new MemoryStream();
         await Aes256GcmHkdf1MB.EncryptAsync(Key, new MemoryStream(plain), msCipher,
             progress: progress);
 
-        var reports = reported.OrderBy(x => x).ToArray();
+        var reports = progress.Reports.OrderBy(x => x).ToArray();
         Assert.NotEmpty(reports);
         // Last report should equal total plaintext length
         Assert.Equal(totalPlain, reports[reports.Length - 1]);
@@ -144,14 +143,13 @@ public class AsyncRoundTripTests
 
         // Decrypt with progress
         msCipher.Position = 0;
-        var reported = new System.Collections.Concurrent.ConcurrentBag<long>();
-        var progress = new Progress<long>(bytes => reported.Add(bytes));
+        var progress = new SyncProgress();
 
         using var msPlain = new MemoryStream();
         await Aes256GcmHkdf1MB.DecryptAsync(Key, msCipher, msPlain,
             progress: progress);
 
-        var reports = reported.OrderBy(x => x).ToArray();
+        var reports = progress.Reports.OrderBy(x => x).ToArray();
         Assert.NotEmpty(reports);
         Assert.Equal(totalPlain, reports[reports.Length - 1]);
     }
@@ -275,5 +273,21 @@ public class AsyncRoundTripTests
         Assert.True(TestHelpers.FixedTimeEquals(plain, decrypted),
             $"Async round-trip failed for {plain.Length} bytes. " +
             $"Expected {plain.Length}, got {decrypted.Length}.");
+    }
+
+    /// <summary>
+    /// Synchronous <see cref="IProgress{T}"/> collector. Unlike <see cref="Progress{T}"/>,
+    /// which marshals its callback to the captured <see cref="SynchronizationContext"/>
+    /// (or the thread pool) — so reports may arrive *after* the awaited call returns —
+    /// this records each report synchronously on the reporting thread. The library
+    /// invokes <c>Report</c> synchronously once per segment, so collecting them this way
+    /// makes progress assertions deterministic across target frameworks (the
+    /// <see cref="Progress{T}"/> delivery race surfaced only on .NET Framework).
+    /// </summary>
+    private sealed class SyncProgress : IProgress<long>
+    {
+        private readonly List<long> _reports = new();
+        public long[] Reports { get { lock (_reports) return _reports.ToArray(); } }
+        public void Report(long value) { lock (_reports) _reports.Add(value); }
     }
 }

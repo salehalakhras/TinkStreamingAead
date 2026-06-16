@@ -1,0 +1,87 @@
+name: CI
+
+# Proves three things on every push / PR:
+#   1. The library builds (netstandard2.0 + net6.0) and the full test suite
+#      passes on .NET 8 and .NET Framework 4.8.
+#   2. The committed deterministic golden vector is bit-identical to one
+#      recomputed independently in Python (create_golden_vector.py).
+#   3. The .NET code decrypts FRESH ciphertexts produced by real Google Tink
+#      (Python) — regenerated on a clean runner, not the committed samples.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: windows-latest   # Windows is required to build/test the net48 target.
+    # Force UTF-8 stdout so the generation scripts' status emoji (✅/📄) don't
+    # crash with UnicodeEncodeError on the Windows runner's cp1252 console.
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Google Tink (Python) + cryptography
+        run: python -m pip install --upgrade pip "tink" "cryptography" "protobuf"
+
+      # ── Proof 2: deterministic golden vector matches an independent recompute ──
+      - name: Recompute deterministic golden vector
+        run: python tests/create_golden_vector.py
+
+      - name: Assert golden vector is unchanged (bit-identical)
+        shell: bash
+        run: |
+          git diff --exit-code -- tests/TinkStreamingAead.Tests/TestData/golden_vector.bin \
+            || (echo "::error::Recomputed golden_vector.bin differs from the committed one." && exit 1)
+
+      # ── Proof 3: regenerate fresh real-Tink ciphertexts (random headers) ──
+      # These intentionally differ from the committed samples each run, so we do
+      # NOT diff them — the .NET interop tests below must decrypt this fresh output.
+      - name: Generate fresh Google Tink interop vectors
+        run: python tests/generate_tink_vectors.py
+
+      # ── Proof 1: build + full test suite on both target frameworks ──
+      - name: Test (.NET 8)
+        run: dotnet test tests/TinkStreamingAead.Tests/TinkStreamingAead.Tests.csproj -f net8.0 -c Release --logger "trx;LogFileName=net8.trx"
+
+      - name: Test (.NET Framework 4.8)
+        run: dotnet test tests/TinkStreamingAead.Tests/TinkStreamingAead.Tests.csproj -f net48 -c Release --logger "trx;LogFileName=net48.trx"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: '**/*.trx'
+
+  # Demonstrates the net6.0 build runs cross-platform (Linux), not just Windows.
+  test-linux:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --upgrade pip "tink" "cryptography" "protobuf"
+      - run: python tests/generate_tink_vectors.py
+      - run: dotnet test tests/TinkStreamingAead.Tests/TinkStreamingAead.Tests.csproj -f net8.0 -c Release

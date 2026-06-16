@@ -67,7 +67,9 @@ internal static class Hkdf
     /// </param>
     /// <param name="info">
     /// Optional context and application-specific information.
-    /// For Tink Streaming AEAD, this is the ASCII-encoded protocol identifier string.
+    /// For Tink Streaming AEAD this is the user-supplied <c>associatedData</c>
+    /// (an empty array when none is provided), which binds the associated data
+    /// to the derived key — not a hard-coded protocol identifier string.
     /// </param>
     /// <param name="outputLength">
     /// The number of bytes of output keying material to produce.

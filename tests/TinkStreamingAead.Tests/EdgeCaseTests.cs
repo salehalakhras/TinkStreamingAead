@@ -168,17 +168,69 @@ public class EdgeCaseTests
     [Fact]
     public void Decrypt_OnlyHeader_NoSegments_ThrowsException()
     {
-        // Header is 40 bytes but we put valid-looking data
+        // A *valid* 40-byte header (correct length byte + random salt/nonce-prefix)
+        // followed by zero segments. This is the case that matters: ReadHeader must
+        // succeed, so the missing-segment detection — not a bad header length — is
+        // what has to reject it. (Fill the random bytes first, THEN stamp the length
+        // byte, otherwise NextBytes clobbers it and the test silently checks the wrong
+        // path.)
         byte[] headerOnly = new byte[Aes256GcmHkdf1MB.HeaderLen];
-        headerOnly[0] = (byte)Aes256GcmHkdf1MB.HeaderLen; // Valid header length
-        // Fill salt + nonce with random bytes
         new Random(42).NextBytes(headerOnly);
+        headerOnly[0] = (byte)Aes256GcmHkdf1MB.HeaderLen; // Valid header length
 
         using var msCipher = new MemoryStream(headerOnly);
         using var msPlain = new MemoryStream();
         // Header-only means no segment data at all, which is truncated
         Assert.Throws<CryptographicException>(() =>
             Aes256GcmHkdf1MB.Decrypt(Key, msCipher, msPlain));
+    }
+
+    [Fact]
+    public async Task DecryptAsync_OnlyHeader_NoSegments_ThrowsException()
+    {
+        byte[] headerOnly = new byte[Aes256GcmHkdf1MB.HeaderLen];
+        new Random(42).NextBytes(headerOnly);
+        headerOnly[0] = (byte)Aes256GcmHkdf1MB.HeaderLen;
+
+        using var msCipher = new MemoryStream(headerOnly);
+        using var msPlain = new MemoryStream();
+        await Assert.ThrowsAsync<CryptographicException>(async () =>
+            await Aes256GcmHkdf1MB.DecryptAsync(Key, msCipher, msPlain));
+    }
+
+    [Fact]
+    public void CreateDecryptStream_OnlyHeader_NoSegments_ThrowsException()
+    {
+        byte[] headerOnly = new byte[Aes256GcmHkdf1MB.HeaderLen];
+        new Random(42).NextBytes(headerOnly);
+        headerOnly[0] = (byte)Aes256GcmHkdf1MB.HeaderLen;
+
+        using var msCipher = new MemoryStream(headerOnly);
+        using var decryptor = Aes256GcmHkdf1MB.CreateDecryptStream(Key, msCipher);
+        Assert.Throws<CryptographicException>(() =>
+        {
+            using var msPlain = new MemoryStream();
+            decryptor.CopyTo(msPlain);
+        });
+    }
+
+    [Fact]
+    public void Decrypt_EmptyPlaintext_RoundTrips()
+    {
+        // The fix must NOT reject a *legitimate* empty ciphertext (header + tag-only
+        // final segment = 56 bytes); only a header-only (40-byte) stream is invalid.
+        byte[] cipher;
+        using (var ms = new MemoryStream())
+        {
+            Aes256GcmHkdf1MB.Encrypt(Key, new MemoryStream(Array.Empty<byte>()), ms);
+            cipher = ms.ToArray();
+        }
+        Assert.Equal(Aes256GcmHkdf1MB.HeaderLen + Aes256GcmHkdf1MB.TagSize, cipher.Length);
+
+        using var msCipher = new MemoryStream(cipher);
+        using var msPlain = new MemoryStream();
+        Aes256GcmHkdf1MB.Decrypt(Key, msCipher, msPlain);
+        Assert.Empty(msPlain.ToArray());
     }
 
     // ── CreateEncryptStream / CreateDecryptStream Validation ───────────────
@@ -273,6 +325,28 @@ public class EdgeCaseTests
             long expectedSize = CalculateExpectedCiphertextSize(size);
             Assert.Equal(expectedSize, ms.Length);
         }
+    }
+
+    // ── Segment Counter Overflow Guard ────────────────────────────────────
+
+    [Fact]
+    public void EnsureCanAdvanceSegment_AtMaxValue_Throws()
+    {
+        // Advancing past uint.MaxValue would wrap the 32-bit segment counter and
+        // reuse an AES-GCM nonce with the same derived key — must fail fast.
+        Assert.Throws<InvalidOperationException>(() =>
+            Aes256GcmHkdf1MB.EnsureCanAdvanceSegment(uint.MaxValue));
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    [InlineData(uint.MaxValue - 1)]
+    public void EnsureCanAdvanceSegment_BelowMax_DoesNotThrow(uint seg)
+    {
+        // Every successful multi-segment encryption passes its counter through this
+        // guard, so the no-throw path is also exercised indirectly by the round-trip tests.
+        Aes256GcmHkdf1MB.EnsureCanAdvanceSegment(seg);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
